@@ -50,6 +50,16 @@ from iec_api.usage_calculator.calculator import UsageCalculator
 
 logger = logging.getLogger(__name__)
 
+# Shared debug trace config. A single module-level instance lets the client detect that it
+# was already attached to an externally provided session, so creating several clients with
+# the same session (e.g. Home Assistant's shared session on every reload) doesn't stack
+# duplicate trace configs on it.
+_TRACE_CONFIG = aiohttp.TraceConfig()
+_TRACE_CONFIG.on_request_start.append(commons.on_request_start_debug)  # type: ignore[arg-type]
+_TRACE_CONFIG.on_request_chunk_sent.append(commons.on_request_chunk_sent_debug)  # type: ignore[arg-type]
+_TRACE_CONFIG.on_request_end.append(commons.on_request_end_debug)  # type: ignore[arg-type]
+_TRACE_CONFIG.freeze()
+
 
 class IecClient:
     """IEC API Client."""
@@ -67,20 +77,14 @@ class IecClient:
         if not commons.is_valid_israeli_id(user_id):
             raise ValueError("User ID must be a valid Israeli ID.")
 
-        # Custom Logger to the session
-        trace_config = aiohttp.TraceConfig()
-        trace_config.on_request_start.append(commons.on_request_start_debug)  # type: ignore[arg-type]
-        trace_config.on_request_chunk_sent.append(commons.on_request_chunk_sent_debug)  # type: ignore[arg-type]
-        trace_config.on_request_end.append(commons.on_request_end_debug)  # type: ignore[arg-type]
-        trace_config.freeze()
-
         # Increase timeout to handle DNS resolution delays
         timeout = aiohttp.ClientTimeout(total=120, connect=60, sock_read=60)
         if not session:
-            session = aiohttp.ClientSession(trace_configs=[trace_config], timeout=timeout)
+            session = aiohttp.ClientSession(trace_configs=[_TRACE_CONFIG], timeout=timeout)
             atexit.register(self._shutdown)
-        else:
-            session.trace_configs.append(trace_config)
+        elif _TRACE_CONFIG not in session.trace_configs:
+            # Custom Logger to the session (only once per session)
+            session.trace_configs.append(_TRACE_CONFIG)
 
         self._session = session
 
