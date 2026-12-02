@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from mashumaro import DataClassDictMixin, field_options
 from mashumaro.config import BaseConfig
 
+from iec_api.models.remote_reading import MeterReadingData
+
 # POST https://iecapi.iec.co.il/api/Consumption/SendConsumptionReportToMail/{{contract_id}}
 # {
 #     "emailAddress": "user@example.com",
@@ -10,8 +12,8 @@ from mashumaro.config import BaseConfig
 #     "contractNumber": "{{contract_id}}"
 # }
 #
-# The IEC website first requests the remote reading of the current month
-# (MONTHLY resolution) and sends its "meterList" back unchanged; IEC builds the
+# SmartMeterList is the "meterList" of a RemoteReading response for the report period
+# (the IEC website requests the current month with MONTHLY resolution); IEC builds the
 # report file from that data.
 #
 # Response: true
@@ -26,7 +28,9 @@ class SendConsumptionReportToMailRequest(DataClassDictMixin):
 
     email_address: str = field(metadata=field_options(alias="emailAddress"))
     contract_number: str = field(metadata=field_options(alias="contractNumber"))
-    smart_meter_list: list[dict] = field(default_factory=list, metadata=field_options(alias="SmartMeterList"))
+    smart_meter_list: list[MeterReadingData] = field(
+        default_factory=list, metadata=field_options(alias="SmartMeterList")
+    )
 
     class Config(BaseConfig):
         serialize_by_alias = True

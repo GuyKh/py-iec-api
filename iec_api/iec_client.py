@@ -43,22 +43,12 @@ from iec_api.models.jwt import JWT
 from iec_api.models.meter_reading import MeterReadings
 from iec_api.models.mobility import MobilityStatus
 from iec_api.models.outages import Outage
-from iec_api.models.remote_reading import ReadingResolution, RemoteReadingResponse
+from iec_api.models.remote_reading import MeterReadingData, ReadingResolution, RemoteReadingResponse
 from iec_api.models.social_discount import SocialDiscount
 from iec_api.models.touz_compatibility import TouzCompatibility
 from iec_api.usage_calculator.calculator import UsageCalculator
 
 logger = logging.getLogger(__name__)
-
-# Shared debug trace config. A single module-level instance lets the client detect that it
-# was already attached to an externally provided session, so creating several clients with
-# the same session (e.g. Home Assistant's shared session on every reload) doesn't stack
-# duplicate trace configs on it.
-_TRACE_CONFIG = aiohttp.TraceConfig()
-_TRACE_CONFIG.on_request_start.append(commons.on_request_start_debug)  # type: ignore[arg-type]
-_TRACE_CONFIG.on_request_chunk_sent.append(commons.on_request_chunk_sent_debug)  # type: ignore[arg-type]
-_TRACE_CONFIG.on_request_end.append(commons.on_request_end_debug)  # type: ignore[arg-type]
-_TRACE_CONFIG.freeze()
 
 
 class IecClient:
@@ -77,14 +67,20 @@ class IecClient:
         if not commons.is_valid_israeli_id(user_id):
             raise ValueError("User ID must be a valid Israeli ID.")
 
+        # Custom Logger to the session
+        trace_config = aiohttp.TraceConfig()
+        trace_config.on_request_start.append(commons.on_request_start_debug)  # type: ignore[arg-type]
+        trace_config.on_request_chunk_sent.append(commons.on_request_chunk_sent_debug)  # type: ignore[arg-type]
+        trace_config.on_request_end.append(commons.on_request_end_debug)  # type: ignore[arg-type]
+        trace_config.freeze()
+
         # Increase timeout to handle DNS resolution delays
         timeout = aiohttp.ClientTimeout(total=120, connect=60, sock_read=60)
         if not session:
-            session = aiohttp.ClientSession(trace_configs=[_TRACE_CONFIG], timeout=timeout)
+            session = aiohttp.ClientSession(trace_configs=[trace_config], timeout=timeout)
             atexit.register(self._shutdown)
-        elif _TRACE_CONFIG not in session.trace_configs:
-            # Custom Logger to the session (only once per session)
-            session.trace_configs.append(_TRACE_CONFIG)
+        else:
+            session.trace_configs.append(trace_config)
 
         self._session = session
 
@@ -333,18 +329,20 @@ class IecClient:
     async def send_consumption_report_to_mail(
         self,
         email: str,
+        smart_meter_list: List[MeterReadingData],
         contract_id: Optional[str | int] = None,
-        device_id: Optional[str | int] = None,
-        device_code: Optional[str | int] = None,
     ) -> bool:
         """
         Send Consumption Report to Mail
         Args:
             self: The instance of the class.
             email (str): Email to send the report to
-            contract_id (str): The contract ID associated with the meter.
-            device_id: Meter Id,
-            device_code: Meter Code
+            smart_meter_list (List[MeterReadingData]): The report data - the `meter_list` of a
+                get_remote_reading() response for the report period (the IEC website uses the
+                current month with ReadingResolution.MONTHLY)
+            contract_id (str): The contract ID associated with the meters.
+        Returns:
+            bool: Whether IEC accepted the request
         """
         await self.check_token()
 
@@ -354,28 +352,11 @@ class IecClient:
         if not contract_id:
             raise ValueError("Contract ID must be provided")
 
-        if not device_id:
-            devices = await self.get_devices()
-
-            if not devices:
-                raise ValueError("No Devices found")
-            device_id = devices[0].device_number
-
-        if not device_id:
-            raise ValueError("Device ID must be provided")
-
-        if not device_code:
-            devices = await self.get_devices()
-
-            if not devices:
-                raise ValueError("No Devices found")
-            device_code = devices[0].device_code
-
-        if not device_code:
-            raise ValueError("Device Code must be provided")
+        if not smart_meter_list:
+            raise ValueError("Smart meter list must be provided")
 
         return await data.send_consumption_report_to_mail(
-            self._session, self._token, contract_id, email, device_code, device_id
+            self._session, self._token, str(contract_id), email, smart_meter_list
         )
 
     async def get_devices(self, contract_id: Optional[str] = None) -> Optional[List[Device]]:

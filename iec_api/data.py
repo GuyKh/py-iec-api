@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, List, Optional, TypeVar
 from uuid import UUID
 
@@ -35,7 +35,6 @@ from iec_api.const import (
     POST_MASA_CREATE_CONNECTION_REQUEST_URL,
     POST_MASA_REMOVE_SHARED_CONTRACT_CONTACT_URL,
     SEND_CONSUMPTION_REPORT_TO_MAIL_URL,
-    TIMEZONE,
 )
 from iec_api.masa_api_models.manage_shared_accounts import ManageSharedAccountsResponse
 from iec_api.masa_api_models.remove_contact_from_shared_account import RemoveContactFromSharedAccountRequest
@@ -71,6 +70,7 @@ from iec_api.models.mobility import decoder as mobility_decoder
 from iec_api.models.outages import Outage
 from iec_api.models.outages import decoder as outages_decoder
 from iec_api.models.remote_reading import (
+    MeterReadingData,
     ReadingResolution,
     RemoteReadingRequest,
     RemoteReadingResponse,
@@ -390,46 +390,17 @@ async def get_invoice_pdf(
     return await response.read()
 
 
-def _consumption_report_from_date() -> str:
-    """First day of the current month in Israel (the previous month on the 1st)."""
-    today = datetime.now(TIMEZONE).date()
-    if today.day == 1:
-        today = today - timedelta(days=1)
-    return today.replace(day=1).strftime("%Y-%m-%d")
-
-
 async def send_consumption_report_to_mail(
-    session: ClientSession, token: JWT, contract_id: int | str, email: str, device_code: int | str, device_id: int | str
+    session: ClientSession, token: JWT, contract_id: str, email: str, smart_meter_list: list[MeterReadingData]
 ) -> bool:
     """Send Consumption Report to Mail from IEC API.
 
-    Like the IEC website, first fetch the current month's remote reading and send its
-    meter list back; IEC rejects requests that only contain the meter identifiers.
+    smart_meter_list is the `meter_list` of a RemoteReading response for the report period
+    (see get_remote_reading); IEC builds the report file from this data.
     """
     headers = commons.add_auth_bearer_to_headers(HEADERS_WITH_AUTH, token.id_token)
-    from_date = _consumption_report_from_date()
-
-    reading_request = RemoteReadingRequest(
-        contract_number=str(contract_id),
-        from_date=from_date,
-        last_invoice_date=from_date,
-        resolution=ReadingResolution.MONTHLY,
-        smart_meters_list=[SmartMeter(meter_serial=str(device_id), meter_code=str(device_code))],
-    )
-    # Use the raw response: IEC expects the meter list exactly as it returned it
-    reading_response = await commons.send_post_request(
-        session=session,
-        url=GET_REQUEST_READING_URL.format(contract_id=contract_id),
-        headers=headers,
-        json_data=reading_request.to_dict(),
-    )
-    meter_list = (reading_response or {}).get("meterList") or []
-    if not meter_list:
-        logger.warning("No consumption data returned for contract %s; can't send report", contract_id)
-        return False
-
     request = SendConsumptionReportToMailRequest(
-        email_address=email, contract_number=str(contract_id), smart_meter_list=meter_list
+        email_address=email, contract_number=str(contract_id), smart_meter_list=smart_meter_list
     ).to_dict()
     response = await commons.send_non_json_post_request(
         session,
@@ -437,7 +408,7 @@ async def send_consumption_report_to_mail(
         headers=headers,
         json_data=request,
     )
-    return (await response.read()).strip().lower() == b"true"
+    return (await response.read()).decode(errors="replace").strip().lower() == "true"
 
 
 async def get_outages_by_account(session: ClientSession, token: JWT, account_id: str) -> Optional[list[Outage]]:

@@ -93,6 +93,9 @@ class FutureConsumptionInfo(DataClassDictMixin):
     multiplier_factor: Optional[float] = field(default=None, metadata=field_options(alias="multiplierFactor"))
     total_export: Optional[float] = field(default=None, metadata=field_options(alias="totalExport"))
 
+    class Config(BaseConfig):
+        serialize_by_alias = True
+
 
 @dataclass(frozen=True)
 class RemoteReading(DataClassDictMixin):
@@ -132,6 +135,9 @@ class PeriodConsumption(DataClassDictMixin):
     def __post_deserialize__(cls, obj: "PeriodConsumption") -> "PeriodConsumption":
         object.__setattr__(obj, "interval", convert_to_tz_aware_datetime(obj.interval))
         return obj
+
+    class Config(BaseConfig):
+        serialize_by_alias = True
 
 
 @dataclass(frozen=True)
@@ -188,3 +194,6 @@ class MeterReadingData(DataClassDictMixin):
         if obj.period_consumptions:
             obj.period_consumptions.sort(key=lambda pc: pc.interval)
         return obj
+
+    class Config(BaseConfig):
+        serialize_by_alias = True
