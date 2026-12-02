@@ -402,13 +402,14 @@ async def send_consumption_report_to_mail(
     request = SendConsumptionReportToMailRequest(
         email_address=email, contract_number=str(contract_id), smart_meter_list=smart_meter_list
     ).to_dict()
-    response = await commons.send_non_json_post_request(
+    # IEC responds with a JSON boolean (`true` on success)
+    response = await commons.send_post_request(
         session,
         url=SEND_CONSUMPTION_REPORT_TO_MAIL_URL.format(contract_id=contract_id),
         headers=headers,
         json_data=request,
     )
-    return (await response.read()).decode(errors="replace").strip().lower() == "true"
+    return response is True
 
 
 async def get_outages_by_account(session: ClientSession, token: JWT, account_id: str) -> Optional[list[Outage]]:
