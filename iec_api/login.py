@@ -63,10 +63,17 @@ async def authorize_session(session: ClientSession, session_token) -> Tuple[str,
     authorize_response = await commons.send_non_json_get_request(
         session=session, url=authorize_url, encoding="unicode-escape"
     )
-    code = re.findall(
+    code_matches = re.findall(
         r"<input type=\"hidden\" name=\"code\" value=\"(.+)\"\/>",
         authorize_response.encode("latin1").decode("utf-8"),
-    )[0]
+    )
+    if not code_matches:
+        raise IECLoginError(
+            -1,
+            "Could not extract authorization code from IEC login page. "
+            "Please enter the OTP code manually if you have it, or try again later.",
+        )
+    code = code_matches[0]
     return code, code_verifier
 
 
@@ -74,9 +81,18 @@ def _get_factor_type(factor: dict) -> str:
     """Get human-readable factor type."""
     factor_type = factor.get("factorType", "")
     email = factor.get("profile", {}).get("email", "")
+    # IEC delivers SMS via an email-to-SMS gateway: an "email" factor whose
+    # profile address is @sns.iec.co.il is actually the SMS factor.
     if factor_type == "email" and "@sns.iec.co.il" in email:
         return "sms"
-    return factor_type
+    if factor_type == "sms":
+        return "sms"
+    if factor_type == "email":
+        return "email"
+    # For unknown factor types, check if email exists in profile
+    if "@" in email and ".il" in email:
+        return "email"
+    return factor_type or "unknown"
 
 
 def _select_factor(factors: list[dict], prefer_sms: bool = True) -> dict:
@@ -158,6 +174,13 @@ async def send_otp_code(
     if response.get("status") in ("SUCCESS", "MFA_CHALLENGE"):
         return session_token, factor_type
 
+    # Handle case where verification fails or returns unexpected status
+    logger.warning(
+        "OTP verification failed for factor %s: status=%s, response=%s",
+        factor_id,
+        response.get("status"),
+        response,
+    )
     return None, None
 
 
@@ -184,8 +207,22 @@ async def get_access_token(session: ClientSession, code: str, code_verifier: str
     return JWT.from_dict(response)
 
 
+OTP_METHOD_EMAIL = "email"
+OTP_METHOD_SMS = "sms"
+
+
+def _parse_otp_method(method: str) -> bool:
+    """Parse OTP method string to prefer_sms boolean."""
+    if method == OTP_METHOD_SMS:
+        return True
+    if method == OTP_METHOD_EMAIL:
+        return False
+    # Default to SMS for backward compatibility
+    return True
+
+
 async def first_login(
-    session: ClientSession, id_number: str, prefer_sms: bool = True
+    session: ClientSession, id_number: str, otp_method: str = OTP_METHOD_SMS
 ) -> Tuple[str, str, Optional[str], str]:
     """
     Perform the first login for a user.
@@ -193,7 +230,8 @@ async def first_login(
     Args:
         session: The aiohttp ClientSession object.
         id_number (str): The user's ID number.
-        prefer_sms (bool): Whether to prefer SMS if multiple factors exist.
+        otp_method (str): The OTP method to use. One of: "email" or "sms".
+            Defaults to "sms" for backward compatibility.
 
     Returns:
         Tuple[str, str, Optional[str], str]: A tuple containing:
@@ -206,6 +244,7 @@ async def first_login(
     try:
         # Get the available factors and state token
         state_token, factors = await get_auth_factors(session, id_number)
+        prefer_sms = _parse_otp_method(otp_method)
         selected_factor = _select_factor(factors, prefer_sms)
         factor_id = selected_factor["id"]
         factor_type = _get_factor_type(selected_factor)
@@ -248,7 +287,8 @@ async def manual_authorization(session: ClientSession, id_number, prefer_sms: bo
     """Get authorization token from IEC API."""
     if not id_number:
         id_number = await commons.read_user_input("Enter your ID Number: ")
-    state_token, factor_id, session_token, factor_type = await first_login(session, id_number, prefer_sms)
+    otp_method = OTP_METHOD_SMS if prefer_sms else OTP_METHOD_EMAIL
+    state_token, factor_id, session_token, factor_type = await first_login(session, id_number, otp_method)
     if not state_token:
         logger.error("Failed to send OTP")
         raise IECLoginError(-1, "Failed to send OTP, no state_token")
