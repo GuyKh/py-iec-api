@@ -81,8 +81,10 @@ def _get_factor_type(factor: dict) -> str:
     """Get human-readable factor type."""
     factor_type = factor.get("factorType", "")
     email = factor.get("profile", {}).get("email", "")
-    # Only classify as SMS if factor_type is explicitly "sms"
-    # or if there's no email in the profile and factor_type is not "email"
+    # IEC delivers SMS via an email-to-SMS gateway: an "email" factor whose
+    # profile address is @sns.iec.co.il is actually the SMS factor.
+    if factor_type == "email" and "@sns.iec.co.il" in email:
+        return "sms"
     if factor_type == "sms":
         return "sms"
     if factor_type == "email":
@@ -173,7 +175,7 @@ async def send_otp_code(
         return session_token, factor_type
 
     # Handle case where verification fails or returns unexpected status
-    _LOGGER.warning(
+    logger.warning(
         "OTP verification failed for factor %s: status=%s, response=%s",
         factor_id,
         response.get("status"),
@@ -285,7 +287,8 @@ async def manual_authorization(session: ClientSession, id_number, prefer_sms: bo
     """Get authorization token from IEC API."""
     if not id_number:
         id_number = await commons.read_user_input("Enter your ID Number: ")
-    state_token, factor_id, session_token, factor_type = await first_login(session, id_number, prefer_sms)
+    otp_method = OTP_METHOD_SMS if prefer_sms else OTP_METHOD_EMAIL
+    state_token, factor_id, session_token, factor_type = await first_login(session, id_number, otp_method)
     if not state_token:
         logger.error("Failed to send OTP")
         raise IECLoginError(-1, "Failed to send OTP, no state_token")

@@ -952,8 +952,9 @@ class IecClient:
         Returns:
             str: The OTP factor type.
         """
+        otp_method = login.OTP_METHOD_SMS if prefer_sms else login.OTP_METHOD_EMAIL
         state_token, factor_id, session_token, otp_factor_type = await login.first_login(
-            self._session, self._user_id, prefer_sms=prefer_sms
+            self._session, self._user_id, otp_method=otp_method
         )
         self._state_token = state_token
         self._factor_id = factor_id
